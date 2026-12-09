@@ -224,9 +224,10 @@ def search_webnovel(title: str, author: str, desc: str) -> dict[str, Any] | None
     return None
 
 
-def process_row(row_num: int, title: str, author: str, desc: str) -> dict[str, Any]:
+def process_row(row_num: int, title: str, author: str, desc: str, column_d_only: bool = False) -> dict[str, Any]:
     # Check Column D direct HTTP sites first (Ownnovel, NovelFull), then NovelFlow, then WebNovel
-    for fn in (search_ownnovel, search_novelfull, search_novelflow, search_webnovel):
+    search_fns = (search_ownnovel, search_novelfull) if column_d_only else (search_ownnovel, search_novelfull, search_novelflow, search_webnovel)
+    for fn in search_fns:
         hit = fn(title, author, desc)
         if hit:
             return {"row_num": row_num, "title": title, "author": author, "matched": True, **hit}
@@ -345,6 +346,8 @@ def main() -> int:
     parser.add_argument("--start-row", type=int, default=1)
     parser.add_argument("--end-row", type=int, default=200)
     parser.add_argument("--workers", type=int, default=14)
+    parser.add_argument("--batch-num", type=int, default=0)
+    parser.add_argument("--column-d-only", action="store_true")
     args = parser.parse_args()
 
     wb = openpyxl.load_workbook(SOURCE_EXCEL, read_only=True)
@@ -356,7 +359,7 @@ def main() -> int:
 
     start_idx = max(1, args.start_row)
     end_idx = min(len(all_rows), args.end_row)
-    batch_num = ((start_idx - 1) // 200) + 1
+    batch_num = args.batch_num if args.batch_num > 0 else (((start_idx - 1) // 200) + 1)
     batch_rows = all_rows[start_idx - 1 : end_idx]
 
     cache: dict[int, dict[str, Any]] = {}
@@ -381,7 +384,7 @@ def main() -> int:
         done = 0
         hits = sum(1 for rn in range(start_idx, end_idx + 1) if cache.get(rn, {}).get("matched"))
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            futs = [pool.submit(process_row, rn, t, a, d) for rn, t, a, d in to_run]
+            futs = [pool.submit(process_row, rn, t, a, d, args.column_d_only) for rn, t, a, d in to_run]
             for fut in as_completed(futs):
                 rec = fut.result()
                 done += 1
